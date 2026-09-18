@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import pickle
 import re
+from pathlib import Path
+from typing import Any
 
 from rank_bm25 import BM25Okapi
 
@@ -30,6 +33,99 @@ class HybridRetriever:
     def __init__(self, dense_retriever: ChromaRetriever) -> None:
         self.dense_retriever = dense_retriever
         self.collection = dense_retriever.collection
+        self._bm25: BM25Okapi | None = None
+        self._cached_count = -1
+        self._cached_ids: list[str] = []
+        self._cached_docs: list[str] = []
+        self._cached_metas: list[dict[str, str]] = []
+        collection_name = getattr(dense_retriever, "collection_name", self.collection.name)
+        self._cache_file = Path(dense_retriever.persist_directory) / f".bm25_cache_{collection_name}.pkl"
+
+    def _load_cache_from_disk(self, expected_count: int) -> bool:
+        if not self._cache_file.exists():
+            return False
+        try:
+            payload = pickle.loads(self._cache_file.read_bytes())
+        except Exception:
+            return False
+
+        if int(payload.get("count", -1)) != expected_count:
+            return False
+
+        bm25 = payload.get("bm25")
+        ids = payload.get("ids")
+        docs = payload.get("docs")
+        metas = payload.get("metas")
+        if not isinstance(bm25, BM25Okapi):
+            return False
+        if not isinstance(ids, list) or not isinstance(docs, list) or not isinstance(metas, list):
+            return False
+
+        self._bm25 = bm25
+        self._cached_count = expected_count
+        self._cached_ids = [str(v) for v in ids]
+        self._cached_docs = [str(v) for v in docs]
+        self._cached_metas = [m if isinstance(m, dict) else {} for m in metas]
+        return True
+
+    def _persist_cache_to_disk(self) -> None:
+        payload: dict[str, Any] = {
+            "count": self._cached_count,
+            "ids": self._cached_ids,
+            "docs": self._cached_docs,
+            "metas": self._cached_metas,
+            "bm25": self._bm25,
+        }
+        self._cache_file.parent.mkdir(parents=True, exist_ok=True)
+        self._cache_file.write_bytes(pickle.dumps(payload))
+
+    def refresh_sparse_index(self, force: bool = False) -> None:
+        count = self.collection.count()
+        if count == 0:
+            self._bm25 = None
+            self._cached_count = 0
+            self._cached_ids = []
+            self._cached_docs = []
+            self._cached_metas = []
+            return
+
+        if not force and self._bm25 is not None and self._cached_count == count:
+            return
+
+        all_records = self.collection.get(include=["documents", "metadatas"])
+        ids: list[str] = all_records.get("ids", [])
+        docs: list[str] = all_records.get("documents", [])
+        metas: list[dict[str, str]] = all_records.get("metadatas", [])
+
+        tokenized_docs = [_tokenize(doc) for doc in docs]
+        self._bm25 = BM25Okapi(tokenized_docs)
+        self._cached_count = count
+        self._cached_ids = [str(v) for v in ids]
+        self._cached_docs = [str(v) for v in docs]
+        self._cached_metas = [m if isinstance(m, dict) else {} for m in metas]
+        try:
+            self._persist_cache_to_disk()
+        except Exception:
+            # Disk cache is best-effort; in-memory cache remains valid.
+            pass
+
+    def _ensure_sparse_index(self) -> None:
+        count = self.collection.count()
+        if count == 0:
+            self._bm25 = None
+            self._cached_count = 0
+            self._cached_ids = []
+            self._cached_docs = []
+            self._cached_metas = []
+            return
+
+        if self._bm25 is not None and self._cached_count == count:
+            return
+
+        if self._load_cache_from_disk(expected_count=count):
+            return
+
+        self.refresh_sparse_index(force=True)
 
     def search(
         self,
@@ -57,15 +153,12 @@ class HybridRetriever:
         for item, score in zip(dense_results, dense_scores_norm):
             dense_by_id[item.chunk_id] = (item, score)
 
-        all_records = self.collection.get(include=["documents", "metadatas"])
-        ids: list[str] = all_records.get("ids", [])
-        docs: list[str] = all_records.get("documents", [])
-        metas: list[dict[str, str]] = all_records.get("metadatas", [])
+        self._ensure_sparse_index()
+        if self._bm25 is None:
+            return dense_results[:top_k]
 
-        tokenized_docs = [_tokenize(doc) for doc in docs]
-        bm25 = BM25Okapi(tokenized_docs)
         query_tokens = _tokenize(query)
-        sparse_scores_all = list(bm25.get_scores(query_tokens))
+        sparse_scores_all = list(self._bm25.get_scores(query_tokens))
 
         ranked_sparse_indices = sorted(
             range(len(sparse_scores_all)),
@@ -76,11 +169,11 @@ class HybridRetriever:
         sparse_items: list[RetrievedChunk] = []
         sparse_scores_raw: list[float] = []
         for idx in ranked_sparse_indices:
-            meta = metas[idx] if idx < len(metas) and metas[idx] else {}
+            meta = self._cached_metas[idx] if idx < len(self._cached_metas) and self._cached_metas[idx] else {}
             sparse_items.append(
                 RetrievedChunk(
-                    chunk_id=ids[idx],
-                    text=docs[idx],
+                    chunk_id=self._cached_ids[idx],
+                    text=self._cached_docs[idx],
                     source_file=str(meta.get("source_file", "")),
                     source_location=str(meta.get("source_location", "")),
                     score=float(sparse_scores_all[idx]),

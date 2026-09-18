@@ -1,10 +1,24 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import re
 from typing import Any
 
 import gradio as gr
 import requests
+
+
+_ANSWER_CITATION_MARK = re.compile(r"\[C(\d+)\]")
+
+
+def _highlight_answer(answer_text: str) -> str:
+    # Emphasize citation markers so users can quickly map answer claims to source evidence.
+    return _ANSWER_CITATION_MARK.sub(r"**[C\1]**", answer_text)
+
+
+def _format_confidence(score: float, level: str) -> str:
+    return f"Confidence: {level} ({float(score):.2f})"
 
 
 def _format_citations(citations: list[dict[str, Any]]) -> str:
@@ -19,8 +33,8 @@ def _format_citations(citations: list[dict[str, Any]]) -> str:
         score = item.get("score", 0.0)
         quote = item.get("quote_excerpt", "")
         lines.append(
-            f"- [C{index}] {source_file} | {source_location} | score={float(score):.3f}\n"
-            f"  excerpt: {quote}"
+            f"- **[C{index}]** {source_file} | {source_location} | score={float(score):.3f}\n"
+            f"  > {quote}"
         )
     return "\n".join(lines)
 
@@ -90,11 +104,13 @@ def _chat(
     use_session_memory: bool,
     session_id: str,
     history_turn_limit: int,
+    enable_stream: bool,
 ) -> tuple[str, str]:
     if not question.strip():
         return "", "- none"
 
     endpoint = f"{api_base_url.rstrip('/')}/chat"
+    stream_endpoint = f"{api_base_url.rstrip('/')}/chat/stream"
     payload = {
         "question": question,
         "top_k": top_k,
@@ -111,14 +127,54 @@ def _chat(
     }
 
     try:
+        if enable_stream:
+            response = requests.post(stream_endpoint, json=payload, timeout=120, stream=True)
+            if response.status_code != 200:
+                return f"Chat failed: HTTP {response.status_code}", f"```\n{response.text}\n```"
+
+            answer_parts: list[str] = []
+            citations_payload: list[dict[str, Any]] = []
+            citation_warning = ""
+            confidence_score = 0.0
+            confidence_level = "low"
+
+            for raw_line in response.iter_lines(decode_unicode=True):
+                if not raw_line:
+                    continue
+                line = raw_line.strip()
+                if not line.startswith("data: "):
+                    continue
+
+                event = json.loads(line[6:])
+                event_type = str(event.get("type", ""))
+                if event_type == "delta":
+                    answer_parts.append(str(event.get("delta", "")))
+                elif event_type == "final":
+                    citations_payload = list(event.get("citations", []))
+                    citation_warning = str(event.get("citation_warning", "") or "")
+                    confidence_score = float(event.get("confidence_score", 0.0))
+                    confidence_level = str(event.get("confidence_level", "low"))
+
+            answer = "".join(answer_parts)
+            rendered_answer = _highlight_answer(answer)
+            citations = _format_citations(citations_payload)
+            if citation_warning and citations == "- none":
+                citations = f"{citations}\n\nwarning: {citation_warning}"
+            confidence_text = _format_confidence(confidence_score, confidence_level)
+            return rendered_answer, f"{confidence_text}\n\n{citations}"
+
         resp = requests.post(endpoint, json=payload, timeout=120)
         if resp.status_code != 200:
             return f"Chat failed: HTTP {resp.status_code}", f"```\n{resp.text}\n```"
 
         data = resp.json()
-        answer = str(data.get("answer", ""))
+        answer = _highlight_answer(str(data.get("answer", "")))
         citations = _format_citations(data.get("citations", []))
-        return answer, citations
+        confidence_text = _format_confidence(
+            float(data.get("confidence_score", 0.0)),
+            str(data.get("confidence_level", "low")),
+        )
+        return answer, f"{confidence_text}\n\n{citations}"
     except Exception as exc:
         return f"Chat failed: {exc}", "- none"
 
@@ -156,6 +212,7 @@ def create_demo(api_base_url: str = "http://127.0.0.1:8000") -> gr.Blocks:
                 use_session_memory = gr.Checkbox(value=True, label="Use session memory")
                 session_id = gr.Textbox(value="demo-session", label="session_id")
                 history_turn_limit = gr.Slider(1, 20, value=4, step=1, label="history_turn_limit")
+                enable_stream = gr.Checkbox(value=False, label="Enable stream mode")
                 chat_btn = gr.Button("Ask")
                 answer = gr.Textbox(label="Answer", lines=6, interactive=False)
                 citations = gr.Markdown("- none")
@@ -184,6 +241,7 @@ def create_demo(api_base_url: str = "http://127.0.0.1:8000") -> gr.Blocks:
                 use_session_memory,
                 session_id,
                 history_turn_limit,
+                enable_stream,
             ],
             outputs=[answer, citations],
         )

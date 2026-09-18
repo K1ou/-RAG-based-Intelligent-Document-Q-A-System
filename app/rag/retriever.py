@@ -25,6 +25,7 @@ class ChromaRetriever:
         embedder: TextEmbedder,
     ) -> None:
         self.persist_directory = Path(persist_directory)
+        self.collection_name = collection_name
         self.client = chromadb.PersistentClient(path=str(self.persist_directory))
         self.collection = self.client.get_or_create_collection(
             name=collection_name,

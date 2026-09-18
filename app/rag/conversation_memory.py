@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 
 
 @dataclass(slots=True)
@@ -42,7 +43,11 @@ class InMemoryConversationStore:
                 )
 
 
-def build_contextualized_query(question: str, history_turns: list[ConversationTurn], max_turns: int = 4) -> str:
+def _clean_text(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def build_standalone_query(question: str, history_turns: list[ConversationTurn], max_turns: int = 4) -> str:
     q = question.strip()
     if not q:
         raise ValueError("question must not be empty")
@@ -50,14 +55,35 @@ def build_contextualized_query(question: str, history_turns: list[ConversationTu
         return q
 
     recent = history_turns[-max_turns:]
-    history_lines: list[str] = []
-    for idx, turn in enumerate(recent, start=1):
-        history_lines.append(f"第{idx}轮 用户: {turn.question}")
-        history_lines.append(f"第{idx}轮 助手: {turn.answer}")
+    recent_questions = [_clean_text(turn.question) for turn in recent if _clean_text(turn.question)]
+    if not recent_questions:
+        return q
 
-    history_block = "\n".join(history_lines)
-    return (
-        "请结合历史对话理解当前问题中的代词、省略和上下文。\n"
-        f"历史对话:\n{history_block}\n"
-        f"当前问题: {q}"
-    )
+    history_block = "；".join(recent_questions)
+    return f"对话历史问题：{history_block}。当前问题：{q}"
+
+
+def build_generation_history(
+    history_turns: list[ConversationTurn],
+    max_turns: int = 4,
+    max_answer_chars: int = 180,
+) -> str:
+    if not history_turns:
+        return ""
+
+    recent = history_turns[-max_turns:]
+    lines: list[str] = []
+    for idx, turn in enumerate(recent, start=1):
+        q = _clean_text(turn.question)
+        a = _clean_text(turn.answer)
+        if len(a) > max_answer_chars:
+            a = f"{a[:max_answer_chars]}..."
+        lines.append(f"第{idx}轮 用户: {q}")
+        lines.append(f"第{idx}轮 助手: {a}")
+
+    return "\n".join(lines)
+
+
+def build_contextualized_query(question: str, history_turns: list[ConversationTurn], max_turns: int = 4) -> str:
+    # Backward-compatible wrapper; standalone query is now retrieval-friendly one-line text.
+    return build_standalone_query(question=question, history_turns=history_turns, max_turns=max_turns)

@@ -1,18 +1,23 @@
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Iterable
 
 from app.rag.chunker import split_parsed_chunks
-from app.rag.conversation_memory import ConversationTurn, build_contextualized_query
+from app.rag.conversation_memory import (
+    ConversationTurn,
+    build_generation_history,
+    build_standalone_query,
+)
 from app.rag.embeddings import BGEEmbedder, HashEmbedder, TextEmbedder
 from app.rag.generator import GeneratedAnswer, LLMClient, OllamaClient, RAGGenerator
 from app.rag.hybrid_retriever import HybridRetriever
 from app.rag.parser import parse_document
 from app.rag.query_rewriter import LLMQueryRewriter, RuleBasedQueryRewriter
-from app.rag.reranker import TokenOverlapReranker
+from app.rag.reranker import BGEReranker, Reranker, TokenOverlapReranker
 from app.rag.retriever import ChromaRetriever
-from app.rag.vectorstore import ChromaIngestStore
+from app.rag.vectorstore import ChromaIngestStore, build_document_version
 
 
 class EchoLLMClient:
@@ -46,6 +51,8 @@ class RAGPipeline:
         embedder_name: str = "hash",
         llm_client: LLMClient | None = None,
         llm_model: str = "qwen2:7b",
+        reranker_name: str = "bge",
+        reranker_device: str = "cpu",
     ) -> None:
         self.embedder = build_embedder(embedder_name)
         self.store = ChromaIngestStore(
@@ -59,7 +66,11 @@ class RAGPipeline:
             embedder=self.embedder,
         )
         self.hybrid_retriever = HybridRetriever(self.retriever)
-        self.reranker = TokenOverlapReranker()
+        self._requested_reranker_name = reranker_name.strip().lower() or "bge"
+        self._reranker_device = reranker_device
+        self._token_reranker = TokenOverlapReranker()
+        self._bge_reranker: BGEReranker | None = None
+        self._active_reranker_name = "token_overlap"
         self.rule_rewriter = RuleBasedQueryRewriter()
         self.llm_rewriter = LLMQueryRewriter(llm_client=llm_client or OllamaClient(), model=llm_model)
         self.generator = RAGGenerator(
@@ -67,21 +78,60 @@ class RAGPipeline:
             model=llm_model,
         )
 
+    @property
+    def active_reranker_name(self) -> str:
+        return self._active_reranker_name
+
+    @property
+    def requested_reranker_name(self) -> str:
+        return self._requested_reranker_name
+
+    def _get_reranker(self) -> Reranker:
+        if self._requested_reranker_name == "token_overlap":
+            self._active_reranker_name = "token_overlap"
+            return self._token_reranker
+
+        if self._requested_reranker_name in {"bge", "cross_encoder", "cross-encoder"}:
+            if self._bge_reranker is None:
+                try:
+                    self._bge_reranker = BGEReranker(device=self._reranker_device)
+                except Exception:
+                    self._active_reranker_name = "token_overlap_fallback"
+                    return self._token_reranker
+            self._active_reranker_name = "bge"
+            return self._bge_reranker
+
+        self._active_reranker_name = "token_overlap_fallback"
+        return self._token_reranker
+
     def ingest_files(
         self,
         file_paths: Iterable[str | Path],
         chunk_size: int = 500,
         chunk_overlap: int = 50,
+        tenant: str = "default",
     ) -> int:
         total = 0
+        upload_id = uuid.uuid4().hex
         for file_path in file_paths:
-            parsed = parse_document(file_path)
+            path = Path(file_path)
+            file_bytes = path.read_bytes()
+            parsed = parse_document(path)
             chunked = split_parsed_chunks(
                 parsed,
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
             )
-            total += self.store.ingest_chunks(chunked)
+            total += self.store.ingest_chunks_versioned(
+                chunked,
+                document_key=path.name,
+                version=build_document_version(file_bytes),
+                upload_id=upload_id,
+                tenant=tenant,
+                doc_type=path.suffix.lower().lstrip("."),
+            )
+        if total > 0:
+            self.hybrid_retriever.refresh_sparse_index(force=True)
         return total
 
     def ask(
@@ -95,8 +145,10 @@ class RAGPipeline:
         conversation_turns: list[ConversationTurn] | None = None,
     ) -> GeneratedAnswer:
         retrieval_query = question
+        generation_history = ""
         if conversation_turns:
-            retrieval_query = build_contextualized_query(question, conversation_turns)
+            retrieval_query = build_standalone_query(question, conversation_turns)
+            generation_history = build_generation_history(conversation_turns)
 
         if enable_query_rewrite:
             normalized_rewrite_mode = rewrite_mode.strip().lower()
@@ -122,7 +174,12 @@ class RAGPipeline:
                 sparse_k=max(top_k, 20),
                 alpha=alpha,
             )
-            contexts = self.reranker.rerank(question, candidates, top_k=top_k)
+            reranker = self._get_reranker()
+            contexts = reranker.rerank(question, candidates, top_k=top_k)
         else:
             contexts = self.retriever.search(retrieval_query, top_k=top_k)
-        return self.generator.answer(question=question, contexts=contexts)
+        return self.generator.answer(
+            question=question,
+            contexts=contexts,
+            conversation_history=generation_history,
+        )
