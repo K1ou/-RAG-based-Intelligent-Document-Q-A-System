@@ -1,25 +1,25 @@
 # RAG-based-Intelligent-Document-Q-A-System
 
-一个面向中文场景的 RAG 文档问答系统，支持 PDF/Word 文档上传、语义分块、向量检索、混合检索、重排序、查询改写、多轮对话记忆与引用溯源。
+A RAG (Retrieval-Augmented Generation) document Q&A system built for Chinese-language scenarios. It supports PDF/Word document upload, semantic chunking, vector retrieval, hybrid retrieval, re-ranking, query rewriting, multi-turn conversation memory, and citation tracing.
 
-本项目目标是提供一个可运行、可复现、可量化评估的端到端 Demo，便于后续工程化扩展。
+The goal of this project is to provide a runnable, reproducible, and quantitatively evaluable end-to-end demo that can serve as a foundation for further engineering work.
 
-## 1. 项目简介与功能特性
+## 1. Overview and Features
 
-已实现能力：
+Implemented capabilities:
 
-- 文档解析：支持 `.pdf` 与 `.docx`
-- 语义分块：可配置 `chunk_size` 与 `chunk_overlap`
-- 向量化与存储：支持 Hash/BGE 嵌入，Chroma 持久化
-- 检索策略：`dense`、`hybrid`（Dense + BM25）、`hybrid_rerank`
-- 查询改写：规则改写 + LLM 改写（可开关）
-- 生成与溯源：答案返回结构化引用，包含 `index/score/quote_excerpt`
-- 多轮对话：按 `session_id` 管理历史轮次并参与后续检索
-- API 服务：`/health`、`/ingest`、`/chat`
-- 前端 Demo：Gradio 上传与问答界面
-- 容器化：`Dockerfile` + `docker-compose.yml` 一键启动 API/UI
+- Document parsing: supports `.pdf` and `.docx`
+- Semantic chunking: configurable `chunk_size` and `chunk_overlap`
+- Embedding and storage: Hash/BGE embeddings with Chroma persistence
+- Retrieval strategies: `dense`, `hybrid` (Dense + BM25), and `hybrid_rerank`
+- Query rewriting: rule-based rewriting and LLM rewriting (switchable)
+- Generation and traceability: answers return structured citations containing `index/score/quote_excerpt`
+- Multi-turn conversation: history is managed per `session_id` and used in subsequent retrieval
+- API service: `/health`, `/ingest`, `/chat`
+- Frontend demo: Gradio interface for upload and Q&A
+- Containerization: `Dockerfile` + `docker-compose.yml` to start the API and UI with one command
 
-## 2. 技术架构图
+## 2. Architecture
 
 ```mermaid
 flowchart LR
@@ -44,33 +44,33 @@ flowchart LR
 	RESP --> UI
 ```
 
-## 3. 技术栈说明
+## 3. Tech Stack
 
-| 模块 | 选型 |
+| Component | Choice |
 |---|---|
-| 语言 | Python 3.11+ |
-| RAG 编排 | 自定义 Pipeline + LangChain Text Splitters |
-| 向量库 | Chroma |
-| 稀疏检索 | rank-bm25 |
-| 嵌入模型 | BAAI/bge-small-zh-v1.5（可选） |
-| 重排序 | TokenOverlapReranker（当前）/BGE Reranker（预留） |
-| 解析 | PyMuPDF + python-docx |
-| 后端 | FastAPI + Uvicorn |
-| 前端 | Gradio |
-| LLM 推理 | Ollama (qwen2:7b) |
-| 部署 | Docker + Docker Compose |
+| Language | Python 3.11+ |
+| RAG orchestration | Custom pipeline + LangChain Text Splitters |
+| Vector store | Chroma |
+| Sparse retrieval | rank-bm25 |
+| Embedding model | BAAI/bge-small-zh-v1.5 (optional) |
+| Re-ranking | TokenOverlapReranker (current) / BGE Reranker (reserved) |
+| Parsing | PyMuPDF + python-docx |
+| Backend | FastAPI + Uvicorn |
+| Frontend | Gradio |
+| LLM inference | Ollama (qwen2:7b) |
+| Deployment | Docker + Docker Compose |
 
-## 4. 快速开始
+## 4. Quick Start
 
-## 4.1 环境要求
+### 4.1 Requirements
 
-- Windows 10/11（或 Linux/macOS）
+- Windows 10/11 (or Linux/macOS)
 - Python 3.11+
 - Git
-- Ollama（本地模型推理）
-- Docker Desktop（容器化运行）
+- Ollama (local model inference)
+- Docker Desktop (for containerized runs)
 
-## 4.2 依赖安装
+### 4.2 Install dependencies
 
 ```powershell
 cd D:\vscode项目\RAG-based-Intelligent-Document-Q-A-System
@@ -80,61 +80,61 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-## 4.3 本地模型准备（可选，真实 LLM）
+### 4.3 Prepare a local model (optional, for a real LLM)
 
 ```powershell
 ollama pull qwen2:7b
 ollama run qwen2:7b
 ```
 
-## 4.4 本地启动（非 Docker）
+### 4.4 Run locally (without Docker)
 
-启动 API：
+Start the API:
 
 ```powershell
 python -m uvicorn app.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-新开终端启动 UI：
+Start the UI in a new terminal:
 
 ```powershell
 python scripts/run_ui.py --api-base-url http://127.0.0.1:8000 --host 127.0.0.1 --port 7860
 ```
 
-访问：
+Access:
 
-- API 文档: http://127.0.0.1:8000/docs
+- API docs: http://127.0.0.1:8000/docs
 - UI: http://127.0.0.1:7860
 
-## 4.5 Docker 一键启动
+### 4.5 Run with Docker
 
 ```powershell
 docker compose up --build
 ```
 
-健康检查：
+Health check:
 
 ```powershell
 curl http://127.0.0.1:8000/health
 ```
 
-停止：
+Stop:
 
 ```powershell
 docker compose down
 ```
 
-Windows 常见问题：若报 `docker_engine` npipe 连接失败，通常是 Docker Daemon 未启动或 WSL 未安装。
+Common Windows issue: if you get a `docker_engine` named-pipe connection error, the Docker daemon is usually not running or WSL is not installed.
 
-## 5. API 使用示例
+## 5. API Examples
 
-## 5.1 Health
+### 5.1 Health
 
 ```bash
 curl http://127.0.0.1:8000/health
 ```
 
-## 5.2 Ingest
+### 5.2 Ingest
 
 ```bash
 curl -X POST http://127.0.0.1:8000/ingest \
@@ -144,7 +144,9 @@ curl -X POST http://127.0.0.1:8000/ingest \
 	-F "embedder=hash"
 ```
 
-## 5.3 Chat
+### 5.3 Chat
+
+The sample question below is in Chinese ("How many days of annual leave does the company policy provide per year?") because the sample document and the target use case are Chinese.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/chat \
@@ -162,66 +164,66 @@ curl -X POST http://127.0.0.1:8000/chat \
 	}'
 ```
 
-## 6. 效果展示
+## 6. Results
 
-## 6.1 当前验证结果（文字摘要）
+### 6.1 Current verification results (text summary)
 
-当前阶段已通过文本化方式记录核心验证结果，无需依赖截图：
+Core verification results are recorded as text at this stage, with no dependency on screenshots:
 
-- 服务可用性：API 与 UI 可正常启动并访问（8000/7860）。
-- 文档入库能力：支持 PDF/DOCX 上传、分块入库、向量持久化。
-- 问答链路能力：支持 dense/hybrid/hybrid_rerank、查询改写、多轮会话记忆与引用溯源。
-- 引用质量：已支持 strict_citation_hit_rate（source_file + source_location 严格匹配）指标。
-- 评测结论：
-	- 10 条样本：Ollama 在 `hybrid`、`hybrid_rerank` 的 answer_hit_rate 优于 Echo。
-	- 60 条样本：Ollama 在三种模式下 answer_hit_rate 明显高于 Echo，且 out_of_scope 拒答质量更好；代价是平均延迟从毫秒级上升到秒级。
+- Service availability: the API and UI start and are reachable (ports 8000/7860).
+- Document ingestion: PDF/DOCX upload, chunking, and persistent vector storage are supported.
+- Q&A pipeline: dense/hybrid/hybrid_rerank retrieval, query rewriting, multi-turn session memory, and citation tracing are supported.
+- Citation quality: the `strict_citation_hit_rate` metric is supported (strict match on `source_file` + `source_location`).
+- Evaluation conclusions:
+	- 10-sample set: Ollama achieves a higher answer_hit_rate than Echo in `hybrid` and `hybrid_rerank`.
+	- 60-sample set: Ollama achieves a clearly higher answer_hit_rate than Echo in all three modes and refuses out-of-scope questions better; the trade-off is that average latency rises from milliseconds to seconds.
 
-## 6.2 真实测试数据对比（当前阶段）
+### 6.2 Measured test data (current stage)
 
-以下数据来自本地已执行测试，使用 `phase1_manual.docx` 与 2 条问答样本，`top_k=5`，`embedder=hash`，`llm=echo`。
+The data below comes from locally executed tests using `phase1_manual.docx` and 2 Q&A samples, with `top_k=5`, `embedder=hash`, and `llm=echo`.
 
-| 配置 | 样本数 | Top-5 命中率 | 平均响应时间（ms） |
+| Configuration | Samples | Top-5 hit rate | Avg. response time (ms) |
 |---|---:|---:|---:|
 | dense | 2 | 1.0000 | 4.74 |
 | hybrid | 2 | 1.0000 | 6.35 |
 | hybrid_rerank | 2 | 1.0000 | 5.41 |
 
-说明：
+Notes:
 
-- 以上是小样本烟雾数据，用于确认链路可用，不代表最终效果上限。
-- Phase 4 将扩展到 50-100 条评测集，统计更稳定的准确率、幻觉率与延迟指标。
+- These are small-sample smoke-test figures used to confirm the pipeline works; they do not represent the performance ceiling.
+- Phase 4 will expand the evaluation set to 50-100 samples to produce more stable accuracy, hallucination, and latency metrics.
 
-Phase 4 Step 2 已新增指标与产物：
+Phase 4 Step 2 added the following metrics and artifacts:
 
-- strict_citation_hit_rate（按 source_file + source_location 严格匹配）
-- 主题分组统计 JSON（annual_leave / probation_rule / out_of_scope）
-- 结果文件：
+- strict_citation_hit_rate (strict match on source_file + source_location)
+- Per-topic statistics JSON (annual_leave / probation_rule / out_of_scope)
+- Result files:
 	- vectorstore/mode_eval/results_modes.csv
 	- vectorstore/mode_eval/results_modes_topics.json
 
-Phase 4 Step 3 已完成 Ollama 对比评测（qwen2:7b）：
+Phase 4 Step 3 completed the Ollama comparison evaluation (qwen2:7b):
 
-- 对比文件：
+- Comparison files:
 	- vectorstore/mode_eval/results_modes_echo.csv
 	- vectorstore/mode_eval/results_modes_ollama.csv
-- 结论摘要：
-	- 在当前 10 条样本上，Ollama 在 `hybrid`、`hybrid_rerank` 的 answer_hit_rate 高于 Echo
-	- strict_citation_hit_rate 在两类模型上均为 0.8000
-	- Ollama 明显改善 out_of_scope 场景的拒答相关指标（hallucination_proxy_rate 降低）
-	- 代价是延迟显著上升（毫秒级 -> 秒级）
+- Summary:
+	- On the current 10 samples, Ollama has a higher answer_hit_rate than Echo in `hybrid` and `hybrid_rerank`.
+	- strict_citation_hit_rate is 0.8000 for both model types.
+	- Ollama clearly improves refusal-related metrics in out-of-scope scenarios (lower hallucination_proxy_rate).
+	- The cost is significantly higher latency (milliseconds -> seconds).
 
-Phase 4 Step 4 已完成 60 条扩展评测：
+Phase 4 Step 4 completed the expanded 60-sample evaluation:
 
-- 结果文件：
+- Result files:
 	- vectorstore/mode_eval/results_modes_echo_60.csv
 	- vectorstore/mode_eval/results_modes_ollama_60.csv
 	- vectorstore/mode_eval/results_modes_topics_ollama_60.json
-- 关键结论：
-	- 在 60 条样本上，Ollama 三种模式的 answer_hit_rate 均显著高于 Echo
-	- strict_citation_hit_rate 在两类模型上保持一致（0.7000）
-	- Ollama 将 hallucination_proxy_rate 从 1.0000 降到 0.0000，但带来约 3.5s~4.3s 的平均延迟
+- Key conclusions:
+	- On the 60 samples, Ollama's answer_hit_rate is significantly higher than Echo's in all three modes.
+	- strict_citation_hit_rate is the same for both model types (0.7000).
+	- Ollama reduces hallucination_proxy_rate from 1.0000 to 0.0000, at the cost of an average latency of about 3.5s-4.3s.
 
-## 7. 项目结构
+## 7. Project Structure
 
 ```text
 RAG-based-Intelligent-Document-Q-A-System/
@@ -254,9 +256,9 @@ RAG-based-Intelligent-Document-Q-A-System/
 	requirements.txt
 ```
 
-## 8. 开发与测试
+## 8. Development and Testing
 
-常用测试命令：
+Common test commands:
 
 ```powershell
 python -m pytest -q tests/test_parser.py
@@ -265,7 +267,7 @@ python -m pytest -q tests/test_gradio_app.py
 python -m pytest -q tests/test_docker_assets.py
 ```
 
-参数实验命令：
+Parameter experiment command:
 
 ```powershell
 python scripts/evaluate_chunk_params.py \
@@ -279,17 +281,17 @@ python scripts/evaluate_chunk_params.py \
 	--out-csv vectorstore/chunk_param_eval/results.csv
 ```
 
-## 9. 当前状态
+## 9. Current Status
 
-- Phase 1：完成
-- Phase 2：完成（混合检索、重排序、查询改写、分块参数实验）
-- Phase 3：完成（API、引用溯源、多轮记忆、Gradio、Docker）
-- Phase 4：进行中（Step 1~4 已完成：模式基线 + 严格引用命中 + 主题分组 + Ollama 对比 + 60 条扩展评测）
+- Phase 1: complete
+- Phase 2: complete (hybrid retrieval, re-ranking, query rewriting, chunk-parameter experiments)
+- Phase 3: complete (API, citation tracing, multi-turn memory, Gradio, Docker)
+- Phase 4: in progress (Steps 1-4 done: mode baselines + strict citation hit rate + per-topic grouping + Ollama comparison + 60-sample expanded evaluation)
 
-## 10. 未来规划
+## 10. Roadmap
 
-- 用 BGE 嵌入 + BGE Reranker 跑完整评测集
-- 增加答案引用准确率与幻觉率自动评估脚本
-- 增加流式输出与前端聊天历史展示
-- 增加 Milvus/pgvector 等生产向量库可插拔支持
-- 增加监控、缓存与并发压测
+- Run the full evaluation set with BGE embeddings + BGE Reranker
+- Add scripts for automatic evaluation of citation accuracy and hallucination rate
+- Add streaming output and chat history display in the frontend
+- Add pluggable support for production vector stores such as Milvus/pgvector
+- Add monitoring, caching, and concurrency load testing
